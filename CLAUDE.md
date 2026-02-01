@@ -63,6 +63,25 @@ BESS project finance model. 79/83 GB inputs mapped. Remaining 4 kept from templa
 - Agency fee maps to the Construction amount row on Inputs_Funding
 - Debt margin maps to "Applied margin over base rate" with `scale: 0.01`
 
+## Cross-Project Import
+
+The `--import` command can be used across different projects with the same Excel structure (same sheets, same recipe). Key behaviors:
+
+- **Structural inputs match well**: Interest rates, gearing, tax, depreciation, DSCR thresholds, escalation, performance factors — these have consistent labels across projects and match via fuzzy key lookup.
+- **Capex/Opex items are project-specific**: Each project has its own capex line items with different names (`EPC USD - BESS` vs `EPC - BESS`, `Land Purchase Price` vs `Land transaction fees`). Some items exist in one project but not another.
+- **Section-based remapping** (`_remap_keys_for_import`): For the main EPC timeseries items from `Cons|EPC & Equipment`, positional mapping works (item 1 in Cons -> GB capex id 1). But static capex amounts from `Inputs|Capital expenditure` have completely different line items.
+- **Fuzzy key matching** (`input_writer.py`): When exact key isn't found, matches by `(sheet, label_stem)`. Handles minor label variations and row number shifts.
+- **Constants at hardcoded rows**: Recipe constants (`_constants` keys) are extracted at specific row/col positions. When rows shift between projects, these may not extract. The remap function searches by label name as fallback.
+- **GB template needs project-specific setup**: The GB model-inputs.json template needs capex/opex item names to match the specific project. The write recipe handles structural inputs; project-specific items need a project-specific template or write recipe.
+- **Typical cross-project result**: ~70% of inputs auto-map. Remaining are mostly project-specific capex/opex names that need per-project configuration.
+
+## Excel File Formats
+
+- Test files are OLE2 compound documents (magic bytes `D0CF11E0`) despite having `.xlsb`/`.xlsm` extensions
+- `pyxlsb` only handles ZIP-based xlsb; OLE2 files fall back to COM automation (`win32com`)
+- Password for test BESS models: `ProjectJoey25`
+- COM reader (`_read_via_com`) tries a list of passwords automatically
+
 ## Common Pitfalls
 
 - Windows encoding: avoid unicode characters like arrows in print statements (cp1252 fails)

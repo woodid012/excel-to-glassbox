@@ -178,6 +178,20 @@ def write_inputs(report: dict, inputs_path: str | Path,
     for k, v in extraction.get("calculations", {}).items():
         ex_all[k] = v
 
+    # Build fuzzy key index: map (sheet, label_stem) -> list of full keys
+    # This allows matching when row labels differ slightly between projects
+    _fuzzy_idx = {}
+    for k in ex_all:
+        parts = k.split("|")
+        if len(parts) >= 2:
+            sheet = parts[0]
+            # Use last non-row-number segment as label
+            label = parts[-1]
+            if label.startswith("R") and label[1:].isdigit() and len(parts) >= 3:
+                label = parts[-2]
+            stem = (sheet, label.lower().strip())
+            _fuzzy_idx.setdefault(stem, []).append(k)
+
     # Build index of inputGlass by id for quick lookup
     input_glass_idx = {}
     for i, item in enumerate(template.get("inputGlass", [])):
@@ -219,8 +233,35 @@ def write_inputs(report: dict, inputs_path: str | Path,
             continue
 
         if excel_key not in ex_all:
-            skipped += 1
-            continue
+            # Try fuzzy key match: same sheet + similar label
+            parts = excel_key.split("|")
+            fuzzy_match = None
+            if len(parts) >= 2:
+                sheet = parts[0]
+                label = parts[-1]
+                if label.startswith("R") and label[1:].isdigit() and len(parts) >= 3:
+                    label = parts[-2]
+                stem = (sheet, label.lower().strip())
+                candidates = _fuzzy_idx.get(stem, [])
+                if len(candidates) == 1:
+                    fuzzy_match = candidates[0]
+                elif len(candidates) > 1:
+                    # Pick the one with most path segments in common
+                    best = None
+                    best_score = -1
+                    for c in candidates:
+                        c_parts = c.split("|")
+                        score = sum(1 for a, b in zip(parts, c_parts) if a.lower() == b.lower())
+                        if score > best_score:
+                            best_score = score
+                            best = c
+                    fuzzy_match = best
+
+            if fuzzy_match:
+                excel_key = fuzzy_match
+            else:
+                skipped += 1
+                continue
 
         idx = input_glass_idx[input_id]
         ex_item = ex_all[excel_key]

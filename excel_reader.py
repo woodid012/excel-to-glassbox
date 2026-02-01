@@ -12,8 +12,18 @@ from datetime import datetime, timedelta
 from utils import clean_value, is_numeric
 
 
+def _is_ole2(filepath: str) -> bool:
+    """Check if file starts with OLE2 magic bytes (D0CF11E0)."""
+    with open(filepath, "rb") as f:
+        magic = f.read(4)
+    return magic == b'\xd0\xcf\x11\xe0'
+
+
 def _read_xlsb(filepath: str) -> list[dict]:
     """Read .xlsb file and return list of sheet dicts."""
+    if _is_ole2(filepath):
+        return _read_via_com(filepath)
+
     from pyxlsb import open_workbook
 
     sheets = []
@@ -35,6 +45,78 @@ def _read_xlsb(filepath: str) -> list[dict]:
                     "col_count": col_count,
                     "rows": rows_data,
                 })
+    return sheets
+
+
+def _read_via_com(filepath: str) -> list[dict]:
+    """Read Excel file via COM automation (handles OLE2/xls/xlsb/xlsm)."""
+    import win32com.client
+    import pythoncom
+
+    pythoncom.CoInitialize()
+    excel = win32com.client.Dispatch("Excel.Application")
+    excel.Visible = False
+    excel.DisplayAlerts = False
+
+    abs_path = str(Path(filepath).resolve())
+    # Try opening with common passwords for protected workbooks
+    passwords = ["", "1", "ProjectJoey25", "password", "1234"]
+    wb = None
+    for pwd in passwords:
+        try:
+            wb = excel.Workbooks.Open(abs_path, ReadOnly=True, Password=pwd)
+            break
+        except Exception:
+            continue
+    if wb is None:
+        # Last attempt without password kwarg
+        wb = excel.Workbooks.Open(abs_path, ReadOnly=True)
+
+    sheets = []
+    for ws in wb.Worksheets:
+        used = ws.UsedRange
+        if used is None or used.Rows.Count == 0:
+            sheets.append({
+                "name": ws.Name,
+                "row_count": 0,
+                "col_count": 0,
+                "rows": [],
+            })
+            continue
+
+        data = used.Value
+        if data is None:
+            sheets.append({
+                "name": ws.Name,
+                "row_count": 0,
+                "col_count": 0,
+                "rows": [],
+            })
+            continue
+
+        # data is a tuple of tuples (rows x cols)
+        if not isinstance(data, tuple):
+            data = ((data,),)
+
+        rows_data = []
+        col_count = 0
+        for row_tuple in data:
+            if not isinstance(row_tuple, tuple):
+                row_tuple = (row_tuple,)
+            cleaned = [clean_value(v) for v in row_tuple]
+            rows_data.append(cleaned)
+            col_count = max(col_count, len(cleaned))
+
+        sheets.append({
+            "name": ws.Name,
+            "row_count": len(rows_data),
+            "col_count": col_count,
+            "rows": rows_data,
+        })
+
+    wb.Close(False)
+    excel.Quit()
+    pythoncom.CoUninitialize()
     return sheets
 
 
@@ -86,8 +168,11 @@ def read_excel_raw(filepath: str) -> dict:
 
     if ext == '.xlsb':
         sheets = _read_xlsb(filepath)
-    elif ext in ('.xlsx', '.xls'):
-        sheets = _read_xlsx(filepath)
+    elif ext in ('.xlsx', '.xls', '.xlsm'):
+        if _is_ole2(filepath):
+            sheets = _read_via_com(filepath)
+        else:
+            sheets = _read_xlsx(filepath)
     else:
         raise ValueError(f"Unsupported file format: {ext}")
 

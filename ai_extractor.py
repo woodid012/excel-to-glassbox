@@ -514,6 +514,151 @@ def run_pipeline(result: dict, recipe: dict, filepath: str,
     print(f"\nPipeline complete.")
 
 
+def _remap_keys_for_import(input_matches: list, extraction: dict, model_inputs: dict) -> list:
+    """Remap write recipe excel_keys for cross-project compatibility.
+
+    When importing a different project (same Excel structure, different item names),
+    capex/opex line items won't match by name. This function:
+    1. Groups GB inputs by their groupId
+    2. Groups Excel extraction items by sheet/section
+    3. Remaps by section position for values-mode items in capex/opex groups
+    4. Searches by label for constants that aren't found at hardcoded positions
+    """
+    # Build extraction key index
+    ex_all = {}
+    for k, v in extraction.get("inputs", {}).items():
+        ex_all[k] = v
+    for k, v in extraction.get("calculations", {}).items():
+        ex_all[k] = v
+
+    # Build GB group lookup
+    groups = {}
+    for g in model_inputs.get("inputGlassGroups", []):
+        groups[g["id"]] = g
+    gb_by_id = {}
+    for item in model_inputs.get("inputGlass", []):
+        gb_by_id[item["id"]] = item
+
+    # Section patterns for positional remapping:
+    # GB group -> Excel section prefix patterns
+    section_map = {
+        1: {  # CAPEX
+            "sections": ["Cons|EPC & Equipment", "Inputs|Capital expenditure"],
+            "mode": "values",
+        },
+        2: {  # OPEX
+            "sections": ["Inputs|Fixed costs"],
+            "mode": "series",
+        },
+        8: {  # Maintenance
+            "sections": ["Inputs|Maintenance capex"],
+            "mode": "constant",
+        },
+    }
+
+    # Collect extraction items by section
+    section_items = {}
+    for key, item in ex_all.items():
+        for section_prefix in ["Cons|EPC & Equipment", "Inputs|Capital expenditure",
+                               "Inputs|Fixed costs", "Inputs|Maintenance capex",
+                               "Inputs|Uncontracted revenue", "Inputs|Interest rates"]:
+            if key.startswith(section_prefix + "|"):
+                section_items.setdefault(section_prefix, []).append((key, item))
+                break
+
+    # For capex: get the main timeseries items from Cons (not sub-rows)
+    def _get_section_main_items(prefix):
+        """Get main items from a section (exclude R-numbered sub-rows and section totals)."""
+        items = section_items.get(prefix, [])
+        main = []
+        for key, item in items:
+            parts = key.split("|")
+            last = parts[-1]
+            # Skip row-indexed sub-items (e.g. |R45, |R52)
+            if last.startswith("R") and last[1:].isdigit():
+                continue
+            # Skip totals and section headers
+            if last.lower() in ("total", "total|r61", "total|r74"):
+                continue
+            main.append((key, item))
+        return main
+
+    remapped = 0
+    updated_matches = []
+
+    for match in input_matches:
+        input_id = match["input_id"]
+        excel_key = match["excel_key"]
+
+        # Check if key already exists in extraction
+        if excel_key in ex_all:
+            updated_matches.append(match)
+            continue
+
+        gb_item = gb_by_id.get(input_id, {})
+        group_id = gb_item.get("groupId")
+
+        # Try section-based remapping for capex group
+        if group_id == 1 and match["mode"] == "values":
+            # Get capex items from Cons sheet by position
+            cons_items = _get_section_main_items("Cons|EPC & Equipment")
+            input_items = _get_section_main_items("Inputs|Capital expenditure")
+
+            # Find this input's position within its group
+            group_inputs = [m for m in input_matches
+                           if gb_by_id.get(m["input_id"], {}).get("groupId") == 1
+                           and m["mode"] == "values"]
+            pos = next((i for i, m in enumerate(group_inputs) if m["input_id"] == input_id), -1)
+
+            # Map by position from Cons sheet (primary capex timeseries source)
+            if 0 <= pos < len(cons_items):
+                new_key = cons_items[pos][0]
+                new_match = dict(match)
+                new_match["excel_key"] = new_key
+                updated_matches.append(new_match)
+                remapped += 1
+                continue
+
+        # Try section-based remapping for opex group
+        if group_id == 2 and match["mode"] in ("series", "constant"):
+            opex_items = _get_section_main_items("Inputs|Fixed costs")
+            group_inputs = [m for m in input_matches
+                           if gb_by_id.get(m["input_id"], {}).get("groupId") == 2]
+            pos = next((i for i, m in enumerate(group_inputs) if m["input_id"] == input_id), -1)
+
+            if 0 <= pos < len(opex_items):
+                new_key = opex_items[pos][0]
+                new_match = dict(match)
+                new_match["excel_key"] = new_key
+                updated_matches.append(new_match)
+                remapped += 1
+                continue
+
+        # Try label search for constants
+        if "_constants" in excel_key:
+            # Extract the label from the key
+            label = excel_key.split("|")[-1].lower().strip()
+            # Search all extraction keys for this label
+            for ek in ex_all:
+                if ek.lower().endswith(label):
+                    new_match = dict(match)
+                    new_match["excel_key"] = ek
+                    updated_matches.append(new_match)
+                    remapped += 1
+                    break
+            else:
+                updated_matches.append(match)
+            continue
+
+        # No remap found, keep original
+        updated_matches.append(match)
+
+    if remapped:
+        print(f"  Remapped {remapped} keys for cross-project compatibility")
+
+    return updated_matches
+
+
 def run_import(new_excel_path: str, source_fingerprint: str,
                inputs_template: str, output_dir: Path,
                write_threshold: float):
@@ -573,6 +718,11 @@ def run_import(new_excel_path: str, source_fingerprint: str,
     if not input_matches:
         print("\nNo mappings in write recipe — nothing to import.")
         return
+
+    # 5b. Remap keys for cross-project compatibility
+    # When importing a different project (same structure, different names),
+    # capex/opex items won't match by name. Remap by section + position.
+    input_matches = _remap_keys_for_import(input_matches, result, model_inputs)
     print(f"\n  Mappings to apply: {len(input_matches)}")
 
     # 6. Write populated model-inputs

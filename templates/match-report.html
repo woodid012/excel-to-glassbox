@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Excel-Glassbox Match Report</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0f172a; color: #e2e8f0; padding: 24px; }
+
+  .header { margin-bottom: 32px; }
+  .header h1 { font-size: 24px; font-weight: 600; color: #f8fafc; margin-bottom: 8px; }
+  .header .subtitle { color: #94a3b8; font-size: 14px; }
+
+  .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 32px; }
+  .card { background: #1e293b; border-radius: 10px; padding: 16px; text-align: center; border: 1px solid #334155; }
+  .card .num { font-size: 32px; font-weight: 700; line-height: 1.1; }
+  .card .label { font-size: 12px; color: #94a3b8; margin-top: 4px; text-transform: uppercase; letter-spacing: 0.5px; }
+  .card.exact .num { color: #22c55e; }
+  .card.good .num { color: #3b82f6; }
+  .card.partial .num { color: #f59e0b; }
+  .card.mismatch .num { color: #ef4444; }
+  .card.unmatched .num { color: #64748b; }
+  .card.total .num { color: #e2e8f0; }
+
+  .chart-section { display: flex; gap: 32px; align-items: center; margin-bottom: 32px; flex-wrap: wrap; }
+  .donut-container { position: relative; width: 200px; height: 200px; flex-shrink: 0; }
+  .donut-center { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); text-align: center; }
+  .donut-center .pct { font-size: 36px; font-weight: 700; color: #f8fafc; }
+  .donut-center .lbl { font-size: 12px; color: #94a3b8; }
+  .chart-legend { display: flex; flex-direction: column; gap: 8px; }
+  .legend-item { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+  .legend-dot { width: 12px; height: 12px; border-radius: 3px; flex-shrink: 0; }
+
+  .filters { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+  .filter-btn { background: #1e293b; border: 1px solid #334155; color: #94a3b8; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; transition: all 0.15s; }
+  .filter-btn:hover { border-color: #475569; color: #e2e8f0; }
+  .filter-btn.active { background: #334155; color: #f8fafc; border-color: #475569; }
+  .filter-btn .count { background: #475569; padding: 1px 6px; border-radius: 10px; margin-left: 4px; font-size: 11px; }
+
+  .search-bar { margin-bottom: 16px; }
+  .search-bar input { width: 100%; max-width: 400px; background: #1e293b; border: 1px solid #334155; color: #e2e8f0; padding: 8px 12px; border-radius: 6px; font-size: 14px; outline: none; }
+  .search-bar input:focus { border-color: #3b82f6; }
+  .search-bar input::placeholder { color: #475569; }
+
+  .table-wrap { overflow-x: auto; border-radius: 10px; border: 1px solid #334155; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  thead th { background: #1e293b; color: #94a3b8; font-weight: 600; text-transform: uppercase; font-size: 11px; letter-spacing: 0.5px; padding: 10px 12px; text-align: left; position: sticky; top: 0; cursor: pointer; user-select: none; white-space: nowrap; }
+  thead th:hover { color: #e2e8f0; }
+  thead th .sort-arrow { margin-left: 4px; opacity: 0.3; }
+  thead th.sorted .sort-arrow { opacity: 1; }
+  tbody tr { border-top: 1px solid #1e293b; transition: background 0.1s; }
+  tbody tr:hover { background: #1e293b; }
+  tr.tab-group-header td { background: #1e293b; font-weight: 700; color: #38bdf8; padding: 10px 12px; font-size: 0.95em; border-top: 2px solid #334155; letter-spacing: 0.02em; }
+  tbody td { padding: 8px 12px; vertical-align: middle; }
+
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.3px; }
+  .badge.exact { background: #052e16; color: #22c55e; }
+  .badge.good { background: #172554; color: #3b82f6; }
+  .badge.partial { background: #422006; color: #f59e0b; }
+  .badge.mismatch { background: #450a0a; color: #ef4444; }
+
+  .match-bar { display: flex; align-items: center; gap: 8px; min-width: 140px; }
+  .bar-track { flex: 1; height: 6px; background: #334155; border-radius: 3px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 3px; transition: width 0.3s; }
+  .bar-fill.exact { background: #22c55e; }
+  .bar-fill.good { background: #3b82f6; }
+  .bar-fill.partial { background: #f59e0b; }
+  .bar-fill.mismatch { background: #ef4444; }
+  .bar-pct { font-size: 12px; font-weight: 600; min-width: 42px; text-align: right; }
+
+  .gb-key { font-family: 'SF Mono', 'Fira Code', monospace; font-weight: 600; color: #38bdf8; white-space: nowrap; }
+  .excel-key { color: #94a3b8; font-size: 11px; display: block; margin-top: 2px; max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .name-col { max-width: 250px; }
+  .method { font-size: 11px; color: #64748b; }
+  .cond-badge { display: inline-block; font-size: 10px; font-weight: 600; padding: 1px 5px; border-radius: 3px; margin-left: 4px; letter-spacing: 0.3px; }
+  .sign-flip { background: #1e1b4b; color: #a78bfa; }
+  .annual-agg { background: #1b2e4b; color: #7bb8fa; }
+  .unit-conv { background: #2d1b4b; color: #c084fc; }
+  .idx-offset { background: #1b3a2d; color: #6ee7b7; }
+
+  .section-title { font-size: 18px; font-weight: 600; margin: 40px 0 16px; color: #f8fafc; }
+  .unmatched-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; }
+  .unmatched-item { background: #1e293b; border: 1px solid #334155; border-radius: 6px; padding: 8px 12px; display: flex; gap: 8px; align-items: baseline; }
+  .unmatched-item .key { font-family: monospace; color: #64748b; font-weight: 600; min-width: 50px; }
+  .unmatched-item .name { color: #94a3b8; font-size: 13px; }
+
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>Excel &harr; Glassbox Match Report</h1>
+  <div class="subtitle" id="subtitle"></div>
+</div>
+
+<div class="summary" id="summary"></div>
+
+<div class="chart-section">
+  <div class="donut-container">
+    <svg id="donut" viewBox="0 0 200 200" width="200" height="200"></svg>
+    <div class="donut-center">
+      <div class="pct" id="donut-pct"></div>
+      <div class="lbl">matched</div>
+    </div>
+  </div>
+  <div class="chart-legend" id="legend"></div>
+</div>
+
+<div class="search-bar">
+  <input type="text" id="search" placeholder="Search by name, key, tab, or excel path...">
+  <button id="group-tab-btn" class="filter-btn" style="margin-left:12px;">Group by Tab</button>
+</div>
+
+<div class="filters" id="filters"></div>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th data-sort="gb_key">GB Key <span class="sort-arrow">&#9650;</span></th>
+        <th data-sort="gb_name">Glassbox Name <span class="sort-arrow">&#9650;</span></th>
+        <th data-sort="excel_tab">Excel Tab <span class="sort-arrow">&#9650;</span></th>
+        <th data-sort="excel_name">Excel Name <span class="sort-arrow">&#9650;</span></th>
+        <th data-sort="excel_type">Type <span class="sort-arrow">&#9650;</span></th>
+        <th data-sort="cell_ref">Cell Ref <span class="sort-arrow">&#9650;</span></th>
+        <th data-sort="match_pct">Match <span class="sort-arrow">&#9650;</span></th>
+        <th data-sort="status">Status <span class="sort-arrow">&#9650;</span></th>
+        <th data-sort="confidence">Confidence <span class="sort-arrow">&#9650;</span></th>
+        <th data-sort="gb_role">Role <span class="sort-arrow">&#9650;</span></th>
+        <th data-sort="inputId">Input ID <span class="sort-arrow">&#9650;</span></th>
+      </tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+  </table>
+</div>
+
+<h2 class="section-title" id="unmatched-title"></h2>
+<div class="unmatched-grid" id="unmatched-grid"></div>
+
+<script>
+const DATA = __DATA_JSON__;
+render(DATA);
+
+function render(data) {
+  var s = data.summary;
+  var matches = data.matches || [];
+  var unmatched = data.unmatched_gb || [];
+
+  // Subtitle
+  var sub = s.total_gb + ' glassbox items | ' + s.total_excel + ' excel items | Timeline offset: ' + data.timeline_offset + ' months';
+  if (data.index_offset && data.index_offset.detected_shift) {
+    sub += ' | Index offset: ' + (data.index_offset.detected_shift > 0 ? '+' : '') + data.index_offset.detected_shift + ' months';
+  }
+  document.getElementById('subtitle').textContent = sub;
+
+  // Summary cards
+  var cards = [
+    { num: s.matched, label: 'Matched', cls: 'total' },
+    { num: s.exact, label: 'Exact (\u226599%)', cls: 'exact' },
+    { num: s.good, label: 'Good (\u226590%)', cls: 'good' },
+    { num: s.partial, label: 'Partial (\u226550%)', cls: 'partial' },
+    { num: s.mismatch, label: 'Mismatch (<50%)', cls: 'mismatch' },
+    { num: s.unmatched_gb, label: 'Unmatched', cls: 'unmatched' },
+  ];
+  document.getElementById('summary').innerHTML = cards.map(function(c) {
+    return '<div class="card ' + c.cls + '"><div class="num">' + c.num + '</div><div class="label">' + c.label + '</div></div>';
+  }).join('');
+
+  // Donut
+  var slices = [
+    { val: s.exact, color: '#22c55e', label: 'Exact' },
+    { val: s.good, color: '#3b82f6', label: 'Good' },
+    { val: s.partial, color: '#f59e0b', label: 'Partial' },
+    { val: s.mismatch, color: '#ef4444', label: 'Mismatch' },
+    { val: s.unmatched_gb, color: '#334155', label: 'Unmatched' },
+  ];
+  var total = slices.reduce(function(a, b) { return a + b.val; }, 0);
+  var cumAngle = -90;
+  var svgParts = [];
+  var cx = 100, cy = 100, r = 80;
+  slices.forEach(function(sl) {
+    if (sl.val === 0) return;
+    var angle = (sl.val / total) * 360;
+    var startRad = cumAngle * Math.PI / 180;
+    var endRad = (cumAngle + angle) * Math.PI / 180;
+    var large = angle > 180 ? 1 : 0;
+    var x1 = cx + r * Math.cos(startRad), y1 = cy + r * Math.sin(startRad);
+    var x2 = cx + r * Math.cos(endRad), y2 = cy + r * Math.sin(endRad);
+    svgParts.push('<path d="M ' + x1 + ' ' + y1 + ' A ' + r + ' ' + r + ' 0 ' + large + ' 1 ' + x2 + ' ' + y2 + '" fill="none" stroke="' + sl.color + '" stroke-width="28" />');
+    cumAngle += angle;
+  });
+  document.getElementById('donut').innerHTML = svgParts.join('');
+  document.getElementById('donut-pct').textContent = Math.round((s.matched / s.total_gb) * 100) + '%';
+
+  // Legend
+  document.getElementById('legend').innerHTML = slices.map(function(sl) {
+    return '<div class="legend-item"><div class="legend-dot" style="background:' + sl.color + '"></div>' + sl.label + ': ' + sl.val + '</div>';
+  }).join('');
+
+  // Filters
+  var statuses = ['all', 'exact', 'good', 'partial', 'mismatch'];
+  var counts = { all: matches.length, exact: s.exact, good: s.good, partial: s.partial, mismatch: s.mismatch };
+  document.getElementById('filters').innerHTML = statuses.map(function(st) {
+    return '<button class="filter-btn ' + (st === 'all' ? 'active' : '') + '" data-status="' + st + '">' + st.charAt(0).toUpperCase() + st.slice(1) + '<span class="count">' + counts[st] + '</span></button>';
+  }).join('');
+
+  // State
+  var activeFilter = 'all';
+  var searchTerm = '';
+  var sortCol = 'default';
+  var sortDir = 1;
+  var groupByTab = false;
+
+  function buildBadges(m) {
+    var b = '';
+    if (m.sign_flipped) b += '<span class="cond-badge sign-flip">&plusmn;</span>';
+    if (m.scale && m.scale !== 1) {
+      if (m.time_match) {
+        b += '<span class="cond-badge unit-conv">m&#x2194;d</span>';
+      } else {
+        b += '<span class="cond-badge sign-flip">&times;' + m.scale + '</span>';
+      }
+    }
+    if (m.annual_agg) b += '<span class="cond-badge annual-agg">&#8721;yr</span>';
+    if (m.index_offset) {
+      var io = m.index_offset;
+      b += '<span class="cond-badge idx-offset">idx' + (io >= 0 ? '+' : '') + io + '</span>';
+    }
+    return b;
+  }
+
+  function renderTable() {
+    var filtered = matches.filter(function(m) {
+      if (activeFilter !== 'all' && m.status !== activeFilter) return false;
+      if (searchTerm) {
+        var q = searchTerm.toLowerCase();
+        return (m.gb_key || '').toLowerCase().includes(q)
+          || (m.gb_name || '').toLowerCase().includes(q)
+          || (m.excel_name || '').toLowerCase().includes(q)
+          || (m.excel_key || '').toLowerCase().includes(q)
+          || (m.excel_tab || '').toLowerCase().includes(q)
+          || (m.cell_ref || '').toLowerCase().includes(q)
+          || (m.gb_role || '').toLowerCase().includes(q);
+      }
+      return true;
+    });
+
+    filtered.sort(function(a, b) {
+      // Default sort: inputs first, then by excel tab, then calcs
+      if (sortCol === 'default') {
+        var ra = (a.gb_role === 'input') ? 0 : 1;
+        var rb = (b.gb_role === 'input') ? 0 : 1;
+        if (ra !== rb) return ra - rb;
+        var ta = (a.excel_tab || '').toLowerCase(), tb = (b.excel_tab || '').toLowerCase();
+        if (ta !== tb) return ta.localeCompare(tb);
+        return (a.gb_key || '').localeCompare(b.gb_key || '', undefined, { numeric: true });
+      }
+      if (groupByTab) {
+        var ta = (a.excel_tab || '').toLowerCase(), tb = (b.excel_tab || '').toLowerCase();
+        if (ta !== tb) return ta.localeCompare(tb);
+      }
+      var av = a[sortCol], bv = b[sortCol];
+      if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * sortDir;
+      av = String(av || ''); bv = String(bv || '');
+      return av.localeCompare(bv, undefined, { numeric: true, sensitivity: 'base' }) * sortDir;
+    });
+
+    var rows = [];
+    var lastTab = null;
+    var lastRole = null;
+    var colCount = 11;
+    filtered.forEach(function(m) {
+      // Role group headers for default sort
+      if (sortCol === 'default' && m.gb_role !== lastRole) {
+        lastRole = m.gb_role;
+        var roleLabel = m.gb_role === 'input' ? 'INPUTS' : 'CALCULATIONS';
+        rows.push('<tr class="tab-group-header"><td colspan="' + colCount + '">' + roleLabel + '</td></tr>');
+        lastTab = null;
+      }
+      // Tab sub-group headers for default sort or group-by-tab mode
+      if ((sortCol === 'default' || groupByTab) && m.excel_tab !== lastTab) {
+        lastTab = m.excel_tab;
+        rows.push('<tr class="tab-group-header" style="background:#e8eef4;font-size:0.85em;"><td colspan="' + colCount + '">&#x2514; ' + (m.excel_tab || '(no tab)') + '</td></tr>');
+      }
+      var inputIdCell = m.inputId ? '<span class="badge good">' + m.inputId + '</span>' : '';
+      if (m.input_mode) inputIdCell += ' <span class="method">' + m.input_mode + '</span>';
+      rows.push('<tr>' +
+        '<td><span class="gb-key">' + m.gb_key + '</span></td>' +
+        '<td class="name-col">' + (m.gb_name || '') + '</td>' +
+        '<td><span class="method">' + (m.excel_tab || '') + '</span></td>' +
+        '<td class="name-col">' + (m.excel_name || '') + '<span class="excel-key" title="' + (m.excel_key || '') + '">' + (m.excel_key || '') + '</span></td>' +
+        '<td><span class="badge ' + (m.excel_type === 'array' ? 'partial' : 'good') + '">' + (m.excel_type || '') + '</span></td>' +
+        '<td><code style="font-size:0.8em;color:#555;">' + (m.cell_ref || '') + '</code></td>' +
+        '<td><div class="match-bar"><div class="bar-track"><div class="bar-fill ' + m.status + '" style="width:' + m.match_pct + '%"></div></div><span class="bar-pct">' + m.match_pct.toFixed(1) + '%</span></div></td>' +
+        '<td><span class="badge ' + m.status + '">' + m.status + '</span>' + buildBadges(m) + '</td>' +
+        '<td>' + (m.confidence * 100).toFixed(0) + '%</td>' +
+        '<td><span class="method">' + (m.gb_role || '') + '</span></td>' +
+        '<td>' + inputIdCell + '</td>' +
+        '</tr>');
+    });
+    document.getElementById('tbody').innerHTML = rows.join('');
+  }
+
+  // Filter clicks
+  document.getElementById('filters').addEventListener('click', function(e) {
+    var btn = e.target.closest('.filter-btn');
+    if (!btn) return;
+    document.querySelectorAll('.filter-btn').forEach(function(b) { b.classList.remove('active'); });
+    btn.classList.add('active');
+    activeFilter = btn.dataset.status;
+    renderTable();
+  });
+
+  // Group by tab toggle
+  document.getElementById('group-tab-btn').addEventListener('click', function() {
+    groupByTab = !groupByTab;
+    this.classList.toggle('active', groupByTab);
+    if (groupByTab) { sortCol = 'excel_tab'; sortDir = 1; }
+    renderTable();
+  });
+
+  // Search
+  document.getElementById('search').addEventListener('input', function(e) {
+    searchTerm = e.target.value;
+    renderTable();
+  });
+
+  // Sort
+  document.querySelectorAll('thead th[data-sort]').forEach(function(th) {
+    th.addEventListener('click', function() {
+      var col = th.dataset.sort;
+      if (sortCol === col) { sortDir *= -1; } else { sortCol = col; sortDir = 1; }
+      document.querySelectorAll('thead th').forEach(function(t) { t.classList.remove('sorted'); });
+      th.classList.add('sorted');
+      th.querySelector('.sort-arrow').textContent = sortDir === 1 ? '\u25B2' : '\u25BC';
+      renderTable();
+    });
+  });
+
+  renderTable();
+
+  // Unmatched
+  if (unmatched.length) {
+    document.getElementById('unmatched-title').textContent = 'Unmatched Glassbox Items (' + unmatched.length + ')';
+    document.getElementById('unmatched-grid').innerHTML = unmatched.map(function(u) {
+      return '<div class="unmatched-item"><span class="key">' + u.key + '</span><span class="name">' + u.name + '</span></div>';
+    }).join('');
+  }
+}
+</script>
+</body>
+</html>

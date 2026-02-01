@@ -1,0 +1,21 @@
+.env
+__pycache__/
+*.pyc
+output/
+feedback/*.json
+nul
+
+# Excel files (large binary)
+*.xlsb
+*.xlsx
+~$*
+
+# Recipes contain project-specific data - keep templates only
+recipes/*.json
+recipes/write/*.json
+
+# Mappings
+mappings/
+
+# Claude local settings
+.claude/settings.local.json
